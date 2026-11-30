@@ -1,102 +1,158 @@
-import { Plus, Trash2, Receipt, TrendingUp } from "lucide-react";
-import GlassCard, { SectionTitle } from "@/components/GlassCard";
-import FadeIn from "@/components/FadeIn";
-import ResettableForm from "@/components/ResettableForm";
-import SubmitButton from "@/components/SubmitButton";
-import { addExpense, deleteExpense } from "@/app/actions";
-import { CURRENCY, EXPENSE_CATEGORIES, type ExpenseCategory } from "@/lib/constants";
-import { shortDate } from "@/lib/dates";
-import { getMonthTotals, getRecentExpenses } from "@/lib/queries";
+import { pool } from "@/lib/db";
+import { revalidatePath } from "next/cache";
+import { ArrowLeft, Trash2, Filter, UploadCloud } from "lucide-react";
+import Link from "next/link";
 
-export const dynamic = "force-dynamic";
+export default async function FinancePage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string; type?: string }> }) {
+  const sp = await searchParams;
+  const currentDate = new Date();
+  const selectedMonth = sp.month || (currentDate.getMonth() + 1).toString();
+  const selectedYear = sp.year || currentDate.getFullYear().toString();
+  const selectedType = sp.type === "Monthly" ? "Monthly" : "Daily"; 
 
-const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  // Data Filter
+  let query = "SELECT * FROM app_Expenses WHERE type = ?";
+  const params: any[] = [selectedType];
 
-const CAT_STYLE: Record<ExpenseCategory, { chip: string; bar: string }> = {
-  Business: { chip: "bg-violet-500/15 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300", bar: "bg-violet-500" },
-  Personal: { chip: "bg-pink-500/15 text-pink-600 dark:bg-pink-400/15 dark:text-pink-300", bar: "bg-pink-500" },
-  Studies: { chip: "bg-sky-500/15 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300", bar: "bg-sky-500" },
-};
+  if (selectedMonth && selectedMonth !== "all") {
+    query += " AND MONTH(date) = ?";
+    params.push(selectedMonth);
+  }
+  if (selectedYear && selectedYear !== "all") {
+    query += " AND YEAR(date) = ?";
+    params.push(selectedYear);
+  }
+  query += " ORDER BY date DESC";
 
-export default async function FinancePage() {
-  const [totals, expenses] = await Promise.all([getMonthTotals(), getRecentExpenses()]);
+  const [expenses] = await pool.query(query, params);
+
+  // Totals Calculation
+  const [dailyTotalQuery] = await pool.query(
+    `SELECT SUM(amount) as total FROM app_Expenses WHERE type = 'Daily' ${selectedMonth !== 'all' ? 'AND MONTH(date) = ?' : ''} ${selectedYear !== 'all' ? 'AND YEAR(date) = ?' : ''}`,
+    params.slice(1) // Type skip karke month/year pass karein
+  );
+  const [monthlyTotalQuery] = await pool.query(
+    `SELECT SUM(amount) as total FROM app_Expenses WHERE type = 'Monthly' ${selectedMonth !== 'all' ? 'AND MONTH(date) = ?' : ''} ${selectedYear !== 'all' ? 'AND YEAR(date) = ?' : ''}`,
+    params.slice(1)
+  );
+
+  const dailyTotal = (dailyTotalQuery as any)[0]?.total || 0;
+  const monthlyTotal = (monthlyTotalQuery as any)[0]?.total || 0;
+
+  async function addExpense(formData: FormData) {
+    "use server";
+    const title = formData.get("title") as string;
+    const amount = formData.get("amount") as string;
+    const type = formData.get("type") as string;
+    const date = formData.get("date") as string || new Date().toISOString().split('T')[0];
+
+    if (title && amount) {
+      await pool.query(
+        "INSERT INTO app_Expenses (title, amount, category, type, date) VALUES (?, ?, 'Personal', ?, ?)",
+        [title, amount, type, date]
+      );
+      revalidatePath("/finance");
+    }
+  }
+
+  async function deleteExpense(formData: FormData) {
+    "use server";
+    const id = formData.get("id");
+    await pool.query("DELETE FROM app_Expenses WHERE id = ?", [id]);
+    revalidatePath("/finance");
+  }
 
   return (
-    <>
-      <FadeIn>
-        <GlassCard>
-          <SectionTitle icon={<TrendingUp size={16} />}>This Month</SectionTitle>
-          <p className="text-3xl font-extrabold">
-            <span className="text-base font-semibold opacity-60">{CURRENCY} </span>{money(totals.total)}
-          </p>
-          <div className="mt-4 space-y-3">
-            {EXPENSE_CATEGORIES.map((c) => {
-              const pct = totals.total ? (totals[c] / totals.total) * 100 : 0;
-              return (
-                <div key={c}>
-                  <div className="mb-1 flex justify-between text-sm">
-                    <span className="font-medium">{c}</span>
-                    <span className="text-slate-500 dark:text-slate-400">{CURRENCY} {money(totals[c])}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-300/40 dark:bg-white/10">
-                    <div className={`h-full rounded-full ${CAT_STYLE[c].bar}`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </GlassCard>
-      </FadeIn>
+    <div className="min-h-screen p-6 pb-24 bg-slate-50 dark:bg-slate-950">
+      
+      {/* Header */}
+      <div className="flex justify-between items-center mb-6">
+        <div className="flex items-center gap-4">
+          <Link href="/" className="p-2 bg-white dark:bg-slate-800 rounded-full shadow-sm hover:shadow-md transition">
+            <ArrowLeft size={20} className="text-slate-600 dark:text-slate-300" />
+          </Link>
+          <h1 className="text-2xl font-bold text-slate-800 dark:text-white">Finance</h1>
+        </div>
+        <Link href="/finance/import" className="p-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-full shadow-sm flex items-center gap-2 text-sm font-semibold px-4">
+          <UploadCloud size={16} /> Import
+        </Link>
+      </div>
 
-      <FadeIn delay={0.08}>
-        <GlassCard>
-          <SectionTitle icon={<Plus size={16} />}>Add Expense</SectionTitle>
-          <ResettableForm action={addExpense} className="space-y-3">
-            <input name="title" required maxLength={255} placeholder="What did you spend on?" className="glass-input" />
-            <input name="amount" type="number" required min="0.01" step="0.01" inputMode="decimal" placeholder={`Amount (${CURRENCY})`} className="glass-input" />
-            <div className="flex gap-2">
-              {EXPENSE_CATEGORIES.map((c, i) => (
-                <label key={c} className="flex-1 cursor-pointer">
-                  <input type="radio" name="category" value={c} defaultChecked={i === 1} className="peer sr-only" />
-                  <span className="glass block rounded-xl py-2 text-center text-sm font-medium text-slate-600 transition-all peer-checked:!border-transparent peer-checked:bg-violet-500 peer-checked:text-white peer-checked:shadow-[0_0_16px_rgba(139,92,246,0.5)] dark:text-slate-300">
-                    {c}
-                  </span>
-                </label>
-              ))}
+      {/* Totals (Sheet Style) */}
+      <div className="grid grid-cols-2 gap-4 mb-6">
+        <div className="bg-gradient-to-br from-indigo-500 to-blue-600 p-4 rounded-2xl shadow-md text-white">
+          <p className="text-xs font-medium text-blue-100 mb-1">Daily Total</p>
+          <h2 className="text-2xl font-extrabold">Rs. {dailyTotal}</h2>
+        </div>
+        <div className="bg-gradient-to-br from-purple-500 to-pink-600 p-4 rounded-2xl shadow-md text-white">
+          <p className="text-xs font-medium text-purple-100 mb-1">Monthly Total</p>
+          <h2 className="text-2xl font-extrabold">Rs. {monthlyTotal}</h2>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex bg-slate-200 dark:bg-slate-800 p-1 rounded-xl mb-6">
+        <Link href={`/finance?type=Daily&month=${selectedMonth}&year=${selectedYear}`} className={`flex-1 text-center py-2 rounded-lg text-sm font-semibold transition ${selectedType === 'Daily' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500'}`}>Daily Sheet</Link>
+        <Link href={`/finance?type=Monthly&month=${selectedMonth}&year=${selectedYear}`} className={`flex-1 text-center py-2 rounded-lg text-sm font-semibold transition ${selectedType === 'Monthly' ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-sm' : 'text-slate-500'}`}>Monthly Sheet</Link>
+      </div>
+
+      {/* Filters */}
+      <form className="flex gap-2 mb-6">
+        <input type="hidden" name="type" value={selectedType} />
+        <select name="month" defaultValue={selectedMonth} className="flex-1 p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-700 dark:text-white shadow-sm outline-none">
+          <option value="all">All Months</option>
+          {["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].map((m, i) => (
+            <option key={m} value={i + 1}>{m}</option>
+          ))}
+        </select>
+        <select name="year" defaultValue={selectedYear} className="flex-1 p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-700 dark:text-white shadow-sm outline-none">
+          <option value="2026">2026</option>
+          <option value="2025">2025</option>
+        </select>
+        <button type="submit" className="p-2.5 bg-indigo-600 text-white rounded-xl shadow-sm hover:bg-indigo-500">
+          <Filter size={18} />
+        </button>
+      </form>
+
+      {/* Add Expense Form */}
+      <form action={addExpense} className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm mb-6 space-y-3">
+        <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">Add {selectedType} Entry</h2>
+        <input type="hidden" name="type" value={selectedType} />
+        
+        <input type="text" name="title" placeholder="Item name (e.g. Yango, roti)" required className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-white outline-none" />
+        
+        <div className="flex gap-2">
+          <input type="number" name="amount" placeholder="Amount" required className="w-1/2 p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-white outline-none" />
+          <input type="date" name="date" required defaultValue={new Date().toISOString().split('T')[0]} className="w-1/2 p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-white outline-none" />
+        </div>
+        
+        <button type="submit" className="w-full py-2.5 bg-indigo-600 text-white rounded-xl font-bold shadow-md hover:bg-indigo-500 transition text-sm">Add Entry</button>
+      </form>
+
+      {/* Organized List */}
+      <div className="space-y-2">
+        <h2 className="font-semibold text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider mb-2">{selectedType} Transactions</h2>
+        
+        {(expenses as any[]).map((exp) => (
+          <div key={exp.id} className="flex justify-between items-center bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div className="flex flex-col">
+              {/* Date format: 02 Nov 2026 */}
+              <span className="text-[10px] font-bold text-indigo-500 dark:text-indigo-400 uppercase">
+                {new Date(exp.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+              </span>
+              <p className="font-semibold text-slate-800 dark:text-white text-sm">{exp.title}</p>
             </div>
-            <SubmitButton className="btn-accent w-full py-3 text-sm disabled:opacity-60">Add Expense</SubmitButton>
-          </ResettableForm>
-        </GlassCard>
-      </FadeIn>
-
-      <FadeIn delay={0.16}>
-        <GlassCard>
-          <SectionTitle icon={<Receipt size={16} />}>Recent</SectionTitle>
-          {expenses.length === 0 ? (
-            <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">No expenses yet. Add your first one ↑</p>
-          ) : (
-            <ul className="scroll-hide max-h-96 space-y-2 overflow-y-auto">
-              {expenses.map((e) => (
-                <li key={e.id} className="flex items-center gap-3 rounded-2xl bg-white/40 p-3 dark:bg-white/5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">{e.title}</p>
-                    <p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className={`rounded-full px-2 py-0.5 font-medium ${CAT_STYLE[e.category].chip}`}>{e.category}</span>
-                      {shortDate(e.date)}
-                    </p>
-                  </div>
-                  <span className="shrink-0 font-bold">{CURRENCY} {money(e.amount)}</span>
-                  <form action={deleteExpense.bind(null, e.id)}>
-                    <SubmitButton label={`Delete ${e.title}`} className="grid h-9 w-9 place-items-center rounded-xl text-rose-500 transition-colors hover:bg-rose-500/15 active:scale-90 disabled:opacity-40">
-                      <Trash2 size={17} />
-                    </SubmitButton>
-                  </form>
-                </li>
-              ))}
-            </ul>
-          )}
-        </GlassCard>
-      </FadeIn>
-    </>
+            <div className="flex items-center gap-4">
+              <p className="font-bold text-slate-800 dark:text-white">Rs. {exp.amount}</p>
+              <form action={deleteExpense}>
+                <input type="hidden" name="id" value={exp.id} />
+                <button className="text-slate-400 hover:text-red-500 transition"><Trash2 size={16} /></button>
+              </form>
+            </div>
+          </div>
+        ))}
+        {expenses.length === 0 && <p className="text-slate-500 text-center py-4 text-sm">No data found.</p>}
+      </div>
+    </div>
   );
 }
