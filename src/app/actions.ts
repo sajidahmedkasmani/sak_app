@@ -1,120 +1,67 @@
 "use server";
 
-import { pool } from "@/lib/db";
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { PLATFORMS } from "@/lib/socials";
-import { checkPassword, startSession, endSession, requireAuth } from "@/lib/auth";
+import { pool } from "@/lib/db";
+import { todayStr } from "@/lib/dates";
+import {
+  EXPENSE_CATEGORIES, PRAYERS, TOPIC_STATUSES,
+  type ExpenseCategory, type PrayerKey, type TopicStatus,
+} from "@/lib/constants";
 
-const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const num = (f: FormData, k: string) => Number.parseInt(String(f.get(k) ?? "0"), 10) || 0;
-const link = (v: string) => (!v ? null : /^https?:\/\//i.test(v) ? v : `https://${v}`);
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const text = (v: FormDataEntryValue | null, max: number) => String(v ?? "").trim().slice(0, max);
 
-function done(tab: string): never {
-  revalidatePath("/");
-  revalidatePath("/admin");
-  redirect(`/admin?tab=${tab}&saved=1`);
-}
-
-/* ---------- AUTH ---------- */
-export async function login(formData: FormData) {
-  if (checkPassword(str(formData, "password"))) {
-    await startSession();
-    redirect("/admin");
-  }
-  await new Promise((r) => setTimeout(r, 800));
-  redirect("/admin/login?error=1");
-}
-export async function logout() {
-  await endSession();
-  redirect("/admin/login");
-}
-
-/* ---------- PROFILE + SOCIALS ---------- */
-export async function updateProfile(f: FormData) {
-  await requireAuth();
+/* ---------- Prayers ---------- */
+export async function togglePrayer(prayer: PrayerKey) {
+  // Column name is interpolated, so it MUST come from the whitelist.
+  if (!PRAYERS.some((p) => p.key === prayer)) return;
   await pool.query(
-    "UPDATE Profile SET name=?, role=?, tagline=?, bio=?, email=?, location=?, image=? WHERE id=1",
-    [str(f, "name"), str(f, "role"), str(f, "tagline"), str(f, "bio"), str(f, "email"), str(f, "location"), str(f, "image") || null]
+    `INSERT INTO app_Prayers (date, ${prayer}) VALUES (?, 1)
+     ON DUPLICATE KEY UPDATE ${prayer} = 1 - ${prayer}`,
+    [todayStr()],
   );
-  done("profile");
-}
-export async function updateSocials(f: FormData) {
-  await requireAuth();
-  const cols = PLATFORMS.map((p) => `\`${p.key}\`=?`).join(", "); // keys constant list se
-  await pool.query(`UPDATE Profile SET ${cols} WHERE id=1`, PLATFORMS.map((p) => link(str(f, p.key))));
-  done("social");
+  revalidatePath("/");
+  revalidatePath("/deen");
 }
 
-/* ---------- BUSINESS ---------- */
-export async function updateBusiness(f: FormData) {
-  await requireAuth();
-  await pool.query("UPDATE Business SET name=?, tagline=?, url=?, feed_url=? WHERE id=?", [str(f, "name"), str(f, "tagline"), link(str(f, "url")), link(str(f, "feed_url")), num(f, "id")]);
-  done("businesses");
+/* ---------- Expenses ---------- */
+export async function addExpense(formData: FormData) {
+  const title = text(formData.get("title"), 255);
+  const amount = Number(formData.get("amount"));
+  const category = String(formData.get("category")) as ExpenseCategory;
+  if (!title || !Number.isFinite(amount) || amount <= 0 || amount > 1e9) return;
+  if (!EXPENSE_CATEGORIES.includes(category)) return;
+  await pool.query("INSERT INTO app_Expenses (title, amount, category, date) VALUES (?, ?, ?, ?)",
+    [title, amount.toFixed(2), category, todayStr()]);
+  revalidatePath("/");
+  revalidatePath("/finance");
 }
 
-/* ---------- GENERIC ADD / EDIT / DELETE (whitelisted tables) ---------- */
-type Cfg = { tab: string; cols: string[]; ints?: string[]; urls?: string[]; bools?: string[] };
-const TABLES: Record<string, Cfg> = {
-  Education: { tab: "education", cols: ["type", "title", "detail", "period", "order"], ints: ["order"] },
-  Skill: { tab: "skills", cols: ["category", "name", "order"], ints: ["order"] },
-  Project: { tab: "projects", cols: ["title", "category", "tech", "live", "github", "description", "featured", "order"], ints: ["order"], urls: ["live", "github"], bools: ["featured"] },
-  Product: { tab: "businesses", cols: ["business_id", "name", "price", "image", "url", "order"], ints: ["order", "business_id"], urls: ["url"] },
-  Gallery: { tab: "gallery", cols: ["type", "src", "caption", "order"], ints: ["order"] },
-};
-const cfgFor = (t: string) => { if (!Object.prototype.hasOwnProperty.call(TABLES, t)) throw new Error("Unknown table"); return TABLES[t]; };
-
-export async function saveItem(f: FormData) {
-  await requireAuth();
-  const table = str(f, "_table");
-  const c = cfgFor(table);
-  const vals = c.cols.map((k) => c.ints?.includes(k) ? num(f, k) : c.bools?.includes(k) ? (f.get(k) ? 1 : 0) : c.urls?.includes(k) ? link(str(f, k)) : str(f, k));
-  const id = num(f, "id");
-  if (id) {
-    await pool.query(`UPDATE \`${table}\` SET ${c.cols.map((k) => `\`${k}\`=?`).join(", ")} WHERE id=?`, [...vals, id]);
-  } else {
-    await pool.query(`INSERT INTO \`${table}\` (${c.cols.map((k) => `\`${k}\``).join(", ")}) VALUES (${c.cols.map(() => "?").join(", ")})`, vals);
-  }
-  done(c.tab);
+export async function deleteExpense(id: number) {
+  await pool.query("DELETE FROM app_Expenses WHERE id = ?", [Number(id)]);
+  revalidatePath("/");
+  revalidatePath("/finance");
 }
 
-export async function deleteItem(f: FormData) {
-  await requireAuth();
-  const table = str(f, "_table");
-  if (table === "Message") {
-    await pool.query("DELETE FROM Message WHERE id=?", [num(f, "id")]);
-    done("messages");
-  }
-  const c = cfgFor(table);
-  await pool.query(`DELETE FROM \`${table}\` WHERE id=?`, [num(f, "id")]);
-  done(c.tab);
+/* ---------- Study ---------- */
+export async function addTopic(formData: FormData) {
+  const subject = text(formData.get("subject"), 150);
+  const topic = text(formData.get("topic"), 255);
+  const rawDate = text(formData.get("next_revision_date"), 10);
+  if (!subject || !topic) return;
+  await pool.query(
+    "INSERT INTO app_StudyTopics (subject, topic, status, next_revision_date) VALUES (?, ?, 'Pending', ?)",
+    [subject, topic, DATE_RE.test(rawDate) ? rawDate : null]);
+  revalidatePath("/study");
 }
 
+export async function setTopicStatus(id: number, status: TopicStatus) {
+  if (!TOPIC_STATUSES.includes(status)) return;
+  await pool.query("UPDATE app_StudyTopics SET status = ? WHERE id = ?", [status, Number(id)]);
+  revalidatePath("/study");
+}
 
-/* ---------- CONTACT FORM (FOR FOOTER) ---------- */
-export type ContactState = {
-  ok?: boolean;
-  error?: string;
-} | null;
-
-export async function sendMessage(prevState: ContactState, formData: FormData): Promise<ContactState> {
-  const name = str(formData, "name");
-  const email = str(formData, "email");
-  const message = str(formData, "message");
-
-  if (!name || !email || !message) {
-    return { error: "Please fill all fields." };
-  }
-
-  try {
-    await pool.query(
-      "INSERT INTO Message (name, email, message) VALUES (?, ?, ?)",
-      [name, email, message]
-    );
-    revalidatePath("/admin?tab=messages");
-    return { ok: true }; // Ab yeh Footer ki requirement puri karega
-  } catch (error) {
-    console.error("Contact error:", error);
-    return { error: "Failed to send message. Try again." };
-  }
+export async function deleteTopic(id: number) {
+  await pool.query("DELETE FROM app_StudyTopics WHERE id = ?", [Number(id)]);
+  revalidatePath("/study");
 }

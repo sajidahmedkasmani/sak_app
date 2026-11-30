@@ -1,48 +1,45 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-import { Home, Moon, Wallet, BookOpen } from "lucide-react";
-import Link from "next/link";
+import ThemeProvider from "@/components/ThemeProvider";
+import Header from "@/components/Header";
+import BottomNav from "@/components/BottomNav";
+import PageTransition from "@/components/PageTransition";
 
-const inter = Inter({ subsets: ["latin"] });
+const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 
 export const metadata: Metadata = {
   title: "My Life OS",
-  description: "Islamic, Study & Business Tracker",
+  description: "Deen, finance & study tracker",
   manifest: "/manifest.json",
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0f172a",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
-  userScalable: false,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f5ecff" },
+    { media: "(prefers-color-scheme: dark)", color: "#05060d" },
+  ],
 };
+
+// Dates and DB data must be fresh on every request.
+export const dynamic = "force-dynamic";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className={`${inter.className} bg-[#0f172a] text-white`}>
-        <div className="max-w-md mx-auto min-h-screen shadow-2xl relative bg-[#0f172a] pb-16">
-          {children}
-          
-          {/* Bottom Navigation Bar */}
-          <div className="fixed bottom-0 w-full max-w-md bg-[#0f172a]/90 backdrop-blur-md border-t border-white/10 flex justify-around p-3 z-50">
-            <Link href="/" className="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-              <Home size={20}/><span className="text-[10px]">Home</span>
-            </Link>
-            <Link href="/prayers" className="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-              <Moon size={20}/><span className="text-[10px]">Deen</span>
-            </Link>
-            <Link href="/expenses" className="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-              <Wallet size={20}/><span className="text-[10px]">Finance</span>
-            </Link>
-            <Link href="/study" className="text-gray-400 hover:text-white flex flex-col items-center gap-1">
-              <BookOpen size={20}/><span className="text-[10px]">Study</span>
-            </Link>
+    <html lang="en" suppressHydrationWarning>
+      <body className={`${sans.variable} min-h-dvh antialiased`}>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <div className="app-bg" aria-hidden />
+          <div className="relative mx-auto min-h-dvh max-w-md">
+            <Header />
+            <PageTransition>{children}</PageTransition>
           </div>
-        </div>
+          <BottomNav />
+        </ThemeProvider>
       </body>
     </html>
   );
