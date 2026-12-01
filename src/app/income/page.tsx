@@ -5,6 +5,7 @@ import Link from "next/link";
 
 export default async function IncomePage() {
   const [incomes] = await pool.query("SELECT * FROM app_Income ORDER BY date DESC");
+  const incomesArray = incomes as any[]; // FIX: TypeScript error se bachne ke liye
   
   // Total Income Calculate
   const [summary] = await pool.query("SELECT SUM(amount) as total FROM app_Income");
@@ -69,7 +70,8 @@ export default async function IncomePage() {
       {/* Income List */}
       <div className="space-y-3">
         <h2 className="font-semibold text-slate-500 dark:text-slate-400 text-sm uppercase tracking-wider">History</h2>
-        {(incomes as any[]).map((inc) => (
+        
+        {incomesArray.map((inc) => (
           <div key={inc.id} className="flex justify-between items-center bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
             <div>
               <p className="font-bold text-slate-800 dark:text-white">{inc.title}</p>
@@ -84,7 +86,9 @@ export default async function IncomePage() {
             </div>
           </div>
         ))}
-        {incomes.length === 0 && <p className="text-slate-500 text-center py-6">Abhi koi income record nahi hai.</p>}
+        
+        {/* FIX: incomesArray use kiya hai yahan */}
+        {incomesArray.length === 0 && <p className="text-slate-500 text-center py-6">Abhi koi income record nahi hai.</p>}
       </div>
     </div>
   );

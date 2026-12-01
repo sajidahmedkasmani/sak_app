@@ -24,12 +24,14 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
   }
   query += " ORDER BY date DESC";
 
+  // FIX: TypeScript ko bataya ke yeh Array return karega
   const [expenses] = await pool.query(query, params);
+  const expensesArray = expenses as any[];
 
   // Totals Calculation
   const [dailyTotalQuery] = await pool.query(
     `SELECT SUM(amount) as total FROM app_Expenses WHERE type = 'Daily' ${selectedMonth !== 'all' ? 'AND MONTH(date) = ?' : ''} ${selectedYear !== 'all' ? 'AND YEAR(date) = ?' : ''}`,
-    params.slice(1) // Type skip karke month/year pass karein
+    params.slice(1)
   );
   const [monthlyTotalQuery] = await pool.query(
     `SELECT SUM(amount) as total FROM app_Expenses WHERE type = 'Monthly' ${selectedMonth !== 'all' ? 'AND MONTH(date) = ?' : ''} ${selectedYear !== 'all' ? 'AND YEAR(date) = ?' : ''}`,
@@ -133,7 +135,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       <div className="space-y-2">
         <h2 className="font-semibold text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider mb-2">{selectedType} Transactions</h2>
         
-        {(expenses as any[]).map((exp) => (
+        {expensesArray.map((exp) => (
           <div key={exp.id} className="flex justify-between items-center bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
             <div className="flex flex-col">
               {/* Date format: 02 Nov 2026 */}
@@ -151,7 +153,9 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
             </div>
           </div>
         ))}
-        {expenses.length === 0 && <p className="text-slate-500 text-center py-4 text-sm">No data found.</p>}
+        
+        {/* FIX: expensesArray use kiya hai yahan */}
+        {expensesArray.length === 0 && <p className="text-slate-500 text-center py-4 text-sm">No data found.</p>}
       </div>
     </div>
   );
